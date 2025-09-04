@@ -23,6 +23,7 @@ from taskweaver.llm.sentence_transformer import SentenceTransformerService
 from taskweaver.llm.util import ChatMessageType, format_chat_message
 from taskweaver.llm.zhipuai import ZhipuAIService
 from taskweaver.llm.anthropic import AnthropicService
+from taskweaver.llm.llm_logger import LLMLogger
 
 llm_completion_config_map = {
     "openai": OpenAIService,
@@ -53,6 +54,7 @@ class LLMApi(object):
         self.injector = injector
         self.ext_llm_injector = Injector([])
         self.ext_llms = {}  # extra llm models
+        self.llm_logger = LLMLogger()
 
         if self.config.api_type in ["openai", "azure", "azure_ad"]:
             self._set_completion_service(OpenAIService)
@@ -143,6 +145,20 @@ class LLMApi(object):
         llm_alias: Optional[str] = None,
         **kwargs: Any,
     ) -> ChatMessageType:
+        # Log the request
+        model = getattr(self.config, 'model', 'unknown')
+        self.llm_logger.log_request(
+            messages=messages,
+            model=model,
+            stream=stream,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stop=stop,
+            llm_alias=llm_alias,
+            **kwargs
+        )
+        
         msg: ChatMessageType = format_chat_message("assistant", "")
         if llm_alias is not None and llm_alias != "":
             if llm_alias in self.ext_llms:
@@ -166,6 +182,10 @@ class LLMApi(object):
             msg["content"] += msg_chunk["content"]
             if "name" in msg_chunk:
                 msg["name"] = msg_chunk["name"]
+        
+        # Log the response
+        self.llm_logger.log_response(response=msg, model=model, llm_alias=llm_alias)
+        
         return msg
 
     def chat_completion_stream(
@@ -180,6 +200,20 @@ class LLMApi(object):
         llm_alias: Optional[str] = None,
         **kwargs: Any,
     ) -> Generator[ChatMessageType, None, None]:
+        # Log the request
+        model = getattr(self.config, 'model', 'unknown')
+        self.llm_logger.log_request(
+            messages=messages,
+            model=model,
+            stream=stream,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            stop=stop,
+            llm_alias=llm_alias,
+            **kwargs
+        )
+        
         def get_generator() -> Generator[ChatMessageType, None, None]:
             if llm_alias is not None and llm_alias != "":
                 if llm_alias in self.ext_llms:
@@ -200,9 +234,21 @@ class LLMApi(object):
                 **kwargs,
             )
 
-        if use_smoother:
-            return self._stream_smoother(get_generator)
-        return get_generator()
+        # Collect streamed response for logging
+        collected_response = format_chat_message("assistant", "")
+        
+        def logged_generator():
+            for chunk in (self._stream_smoother(get_generator) if use_smoother else get_generator()):
+                collected_response["role"] = chunk["role"]
+                collected_response["content"] += chunk["content"]
+                if "name" in chunk:
+                    collected_response["name"] = chunk["name"]
+                yield chunk
+            
+            # Log the complete response after streaming is done
+            self.llm_logger.log_response(response=collected_response, model=model, llm_alias=llm_alias)
+        
+        return logged_generator()
 
     def _stream_smoother(
         self,
