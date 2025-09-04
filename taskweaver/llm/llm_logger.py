@@ -89,13 +89,27 @@ class LLMLogger:
             
             # Configure YAML dumper for better formatting
             class CustomYAMLDumper(yaml.SafeDumper):
+                def _preprocess_for_literal_scalar(self, text):
+                    """Preprocess text to make it suitable for literal block scalar output"""
+                    # Remove trailing spaces from each line to satisfy allow_block requirement
+                    lines = text.split('\n')
+                    cleaned_lines = [line.rstrip() for line in lines]
+                    
+                    # Remove trailing empty lines to avoid trailing_break issue
+                    while cleaned_lines and cleaned_lines[-1] == '':
+                        cleaned_lines.pop()
+                    
+                    return '\n'.join(cleaned_lines)
+                
                 def represent_str(self, data):
-                    if '\n' in data:
-                        # Use literal block scalar for multi-line strings
-                        return self.represent_scalar('tag:yaml.org,2002:str', data, style='|')
+                    # Use literal block scalar for multi-line strings
+                    if '\n' in data or len(data) > 80:
+                        # Preprocess to ensure compatibility with literal scalar requirements
+                        cleaned_data = self._preprocess_for_literal_scalar(data)
+                        return self.represent_scalar('tag:yaml.org,2002:str', cleaned_data, style='|')
                     # For single line strings, don't quote unless necessary
-                    if data == '' or any(c in data for c in ':[]{},#@`|>*&!%'):
-                        return self.represent_scalar('tag:yaml.org,2002:str', data, style="'")
+                    if data == '' or any(c in data for c in ':[]{},#@`|>*&!%"\''):
+                        return self.represent_scalar('tag:yaml.org,2002:str', data, style='"')
                     return self.represent_scalar('tag:yaml.org,2002:str', data)
                 
                 def represent_none(self, data):
