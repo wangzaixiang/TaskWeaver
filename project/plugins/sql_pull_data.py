@@ -1,7 +1,7 @@
 from operator import itemgetter
 
 import pandas as pd
-from langchain.chat_models import AzureChatOpenAI, ChatOpenAI
+from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from langchain.prompts import ChatPromptTemplate
 from langchain.schema.output_parser import StrOutputParser
 from langchain.schema.runnable import RunnableLambda, RunnableMap
@@ -28,7 +28,8 @@ class SqlPullData(Plugin):
         elif api_type == "openai":
             model = ChatOpenAI(
                 openai_api_key=self.config.get("api_key"),
-                model_name=self.config.get("deployment_name"),
+                base_url=self.config.get("api_base"),
+                model=self.config.get("model", "gpt-3.5-turbo"),
                 temperature=0,
                 verbose=True,
             )

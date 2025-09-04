@@ -219,6 +219,8 @@ class OpenAIService(CompletionService, EmbeddingService):
                             {"role": "assistant", "content": "I get it."},
                         )
 
+            # print("top_p = ", top_p)
+            top_p = 0.7     # TODO wangzx
             res: Any = self.client.chat.completions.create(
                 model=engine,
                 messages=messages,  # type: ignore
