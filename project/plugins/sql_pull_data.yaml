@@ -1,5 +1,5 @@
 name: sql_pull_data
-enabled: false
+enabled: true
 required: false
 description: >-
   Pull data from a SQL database. 
@@ -28,8 +28,7 @@ returns:
 
 configurations:
   api_type: openai
-  api_base:
-  api_key:
-  api_version:
-  deployment_name:
+  api_base: https://api.deepseek.com/v1
+  api_key: sk-cc22f5db91694b0baac2db8f2e6610bc
+  model: deepseek-chat
   sqlite_db_path: sqlite:///../../../../sample_data/anomaly_detection.db
