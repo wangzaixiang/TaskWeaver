@@ -7,13 +7,23 @@ from taskweaver.llm.util import ChatMessageType
 
 
 class LLMLogger:
+    # Class-level chat counter shared across all instances
+    _chat_counter = 0
+    
     def __init__(self, log_file_path: str = "project/logs/llm_logs.yml"):
         self.log_file_path = log_file_path
+        self.current_chat_id = None
         self._ensure_log_directory()
     
     def _ensure_log_directory(self):
         log_dir = os.path.dirname(self.log_file_path)
         os.makedirs(log_dir, exist_ok=True)
+    
+    def start_new_chat(self) -> int:
+        """Start a new chat session and return the chat ID"""
+        LLMLogger._chat_counter += 1
+        self.current_chat_id = LLMLogger._chat_counter
+        return self.current_chat_id
     
     def log_request(
         self,
@@ -25,11 +35,13 @@ class LLMLogger:
         top_p: Optional[float] = None,
         stop: Optional[List[str]] = None,
         llm_alias: Optional[str] = None,
+        chat_id: Optional[int] = None,
         **kwargs: Any,
     ):
         timestamp = datetime.now().isoformat()
         log_entry = {
             "timestamp": timestamp,
+            "chat_id": chat_id,
             "type": "request",
             "model": model,
             "llm_alias": llm_alias,
@@ -51,10 +63,13 @@ class LLMLogger:
         response: ChatMessageType,
         model: str,
         llm_alias: Optional[str] = None,
+        chat_id: Optional[int] = None,
     ):
+        # Use provided chat_id or current one
         timestamp = datetime.now().isoformat()
         log_entry = {
             "timestamp": timestamp,
+            "chat_id": chat_id,
             "type": "response",
             "model": model,
             "llm_alias": llm_alias,

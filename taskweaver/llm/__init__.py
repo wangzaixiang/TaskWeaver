@@ -145,8 +145,10 @@ class LLMApi(object):
         llm_alias: Optional[str] = None,
         **kwargs: Any,
     ) -> ChatMessageType:
-        # Log the request
+        # Log the request - start new chat only if this is the first request in conversation
         model = getattr(self.config, 'model', 'unknown')
+        chat_id = self.llm_logger.start_new_chat()
+
         self.llm_logger.log_request(
             messages=messages,
             model=model,
@@ -156,35 +158,42 @@ class LLMApi(object):
             top_p=top_p,
             stop=stop,
             llm_alias=llm_alias,
+            chat_id=chat_id,
             **kwargs
         )
         
         msg: ChatMessageType = format_chat_message("assistant", "")
-        if llm_alias is not None and llm_alias != "":
-            if llm_alias in self.ext_llms:
-                completion_service = self.ext_llms[llm_alias]
+        try:
+            if llm_alias is not None and llm_alias != "":
+                if llm_alias in self.ext_llms:
+                    completion_service = self.ext_llms[llm_alias]
+                else:
+                    raise ValueError(
+                        f"Cannot import extra LLM model {llm_alias}, ",
+                    )
             else:
-                raise ValueError(
-                    f"Cannot import extra LLM model {llm_alias}, ",
-                )
-        else:
-            completion_service = self.completion_service
-        for msg_chunk in completion_service.chat_completion(
-            messages,
-            stream,
-            temperature,
-            max_tokens,
-            top_p,
-            stop,
-            **kwargs,
-        ):
-            msg["role"] = msg_chunk["role"]
-            msg["content"] += msg_chunk["content"]
-            if "name" in msg_chunk:
-                msg["name"] = msg_chunk["name"]
-        
-        # Log the response
-        self.llm_logger.log_response(response=msg, model=model, llm_alias=llm_alias)
+                completion_service = self.completion_service
+            for msg_chunk in completion_service.chat_completion(
+                messages,
+                stream,
+                temperature,
+                max_tokens,
+                top_p,
+                stop,
+                **kwargs,
+            ):
+                msg["role"] = msg_chunk["role"]
+                msg["content"] += msg_chunk["content"]
+                if "name" in msg_chunk:
+                    msg["name"] = msg_chunk["name"]
+            
+            # Log the successful response
+            self.llm_logger.log_response(response=msg, model=model, llm_alias=llm_alias, chat_id=chat_id)
+        except Exception as e:
+            # Log error response to maintain request-response pairing
+            error_msg = format_chat_message("assistant", f"Error: {str(e)}")
+            self.llm_logger.log_response(response=error_msg, model=model, llm_alias=llm_alias, chat_id=chat_id)
+            raise
         
         return msg
 
@@ -200,8 +209,11 @@ class LLMApi(object):
         llm_alias: Optional[str] = None,
         **kwargs: Any,
     ) -> Generator[ChatMessageType, None, None]:
-        # Log the request
+        # Log the request - start new chat only if this is the first request in conversation
         model = getattr(self.config, 'model', 'unknown')
+
+        chat_id = self.llm_logger.start_new_chat()
+
         self.llm_logger.log_request(
             messages=messages,
             model=model,
@@ -211,6 +223,7 @@ class LLMApi(object):
             top_p=top_p,
             stop=stop,
             llm_alias=llm_alias,
+            chat_id=chat_id,
             **kwargs
         )
         
@@ -236,19 +249,40 @@ class LLMApi(object):
 
         # Collect streamed response for logging
         collected_response = format_chat_message("assistant", "")
+        response_logged = False
         
         def logged_generator():
-            for chunk in (self._stream_smoother(get_generator) if use_smoother else get_generator()):
-                collected_response["role"] = chunk["role"]
-                collected_response["content"] += chunk["content"]
-                if "name" in chunk:
-                    collected_response["name"] = chunk["name"]
-                yield chunk
-            
-            # Log the complete response after streaming is done
-            self.llm_logger.log_response(response=collected_response, model=model, llm_alias=llm_alias)
+            nonlocal response_logged
+            try:
+                for chunk in (self._stream_smoother(get_generator) if use_smoother else get_generator()):
+                    collected_response["role"] = chunk["role"]
+                    collected_response["content"] += chunk["content"]
+                    if "name" in chunk:
+                        collected_response["name"] = chunk["name"]
+                    yield chunk
+                
+                # Log the complete response after streaming is done
+                self.llm_logger.log_response(response=collected_response, model=model, llm_alias=llm_alias, chat_id=chat_id)
+                response_logged = True
+            except Exception as e:
+                # Log error response if streaming fails
+                if not response_logged:
+                    error_msg = format_chat_message("assistant", f"Streaming Error: {str(e)}")
+                    self.llm_logger.log_response(response=error_msg, model=model, llm_alias=llm_alias, chat_id=chat_id)
+                    response_logged = True
+                raise
         
-        return logged_generator()
+        generator = logged_generator()
+        
+        # Add finalizer to ensure response is logged even if generator is not fully consumed
+        import weakref
+        def log_incomplete_response():
+            if not response_logged:
+                incomplete_msg = format_chat_message("assistant", collected_response["content"] or "[Incomplete Response]")
+                self.llm_logger.log_response(response=incomplete_msg, model=model, llm_alias=llm_alias, chat_id=chat_id)
+        
+        weakref.finalize(generator, log_incomplete_response)
+        return generator
 
     def _stream_smoother(
         self,
